@@ -924,7 +924,7 @@ input[type="file"]+label {
     right: 0;
     bottom: 0;
     width: min(400px, calc(100vw - 16px));
-    max-height: min(var(--window-max-height), calc(100vh - 16px));
+    max-height: min(85vh, calc(100vh - 16px), 680px);
 }
 
 #otherEffects .window-content {
@@ -933,6 +933,11 @@ input[type="file"]+label {
     padding: var(--spacing-md);
     overflow-y: auto;
     overscroll-behavior: contain;
+}
+
+#otherEffects .window-topbar,
+#VisualizerOptions .window-topbar {
+    flex: 0 0 auto;
 }
 
 #effectsContainer {
@@ -978,6 +983,23 @@ input[type="file"]+label {
     display: flex;
     flex-direction: column;
     gap: var(--spacing-md);
+    margin-top: var(--spacing-md);
+}
+
+.effect-advanced-settings {
+    margin-top: var(--spacing-md);
+    border-top: var(--border-card);
+    padding-top: var(--spacing-md);
+}
+
+.effect-advanced-settings>summary {
+    color: var(--text-muted);
+    cursor: pointer;
+    font-weight: 600;
+}
+
+.effect-action-button {
+    width: 100%;
     margin-top: var(--spacing-md);
 }
 
@@ -1120,14 +1142,18 @@ input[type="file"]+label {
 #VisualizerOptions {
     right: 0;
     width: 260px;
+    max-height: min(85vh, calc(100vh - 16px), 680px);
 }
 
 #VisualizerOptions .window-content {
     display: flex;
     flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
     padding: 10px;
     gap: 6px;
     overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 #VisualizerOptions .window-content>select {

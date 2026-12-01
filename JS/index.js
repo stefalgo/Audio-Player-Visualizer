@@ -431,6 +431,7 @@ function buildEffectsUI() {
         card.dataset.effect = name;
         const toggle = controls.find(control => control.type === "checkbox");
         const title = toggle?.label || name;
+        const renderedControls = [];
         const header = document.createElement("div");
         header.className = "effect-card-header";
         if (toggle) {
@@ -444,6 +445,7 @@ function buildEffectsUI() {
                 toggle.onChange(checkbox.checked);
                 card.dataset.enabled = String(checkbox.checked);
             });
+            renderedControls.push({ type: "checkbox", control: toggle, input: checkbox });
             const text = document.createElement("span");
             text.textContent = title;
             label.append(checkbox, text);
@@ -459,11 +461,14 @@ function buildEffectsUI() {
 
         const controlList = document.createElement("div");
         controlList.className = "effect-controls";
+        const advancedControlList = document.createElement("div");
+        advancedControlList.className = "effect-controls";
+        let sliderIndex = 0;
         controls.forEach(control => {
             if (control.type === "slider") {
                 const row = document.createElement("div");
                 row.className = "effect-slider-setting";
-                const sliderId = `effect-${name}-${effectIndex}-${controlList.childElementCount}`;
+                const sliderId = `effect-${name}-${effectIndex}-${sliderIndex++}`;
                 const label = document.createElement("label");
                 label.htmlFor = sliderId;
                 label.textContent = control.label || "Amount";
@@ -492,10 +497,55 @@ function buildEffectsUI() {
                     slider.dataset.tip = formattedValue;
                 });
                 row.append(label, output, slider);
-                controlList.appendChild(row);
+                renderedControls.push({ type: "slider", control, input: slider, output });
+                const targetList = control.advanced ? advancedControlList : controlList;
+                targetList.appendChild(row);
             }
         });
         if (controlList.childElementCount) card.appendChild(controlList);
+        if (advancedControlList.childElementCount) {
+            const details = document.createElement("details");
+            details.className = "effect-advanced-settings";
+            const summary = document.createElement("summary");
+            summary.textContent = "Advanced settings";
+            details.append(summary, advancedControlList);
+            card.appendChild(details);
+        }
+        controls
+            .filter(control => control.type === "button")
+            .forEach(control => {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "button effect-action-button";
+                button.textContent = control.label || "Action";
+                if (typeof control.onClick !== "function") {
+                    throw new TypeError(`Button control "${button.textContent}" requires an onClick handler.`);
+                }
+                button.addEventListener("click", () => {
+                    control.onClick();
+                    const updatedControls = effect.getControls();
+                    renderedControls.forEach(rendered => {
+                        const updated = updatedControls.find(candidate =>
+                            candidate.type === rendered.type &&
+                            candidate.label === rendered.control.label
+                        );
+                        if (!updated) return;
+
+                        if (rendered.type === "checkbox") {
+                            rendered.input.checked = updated.value;
+                            card.dataset.enabled = String(updated.value);
+                        } else {
+                            rendered.input.value = updated.value;
+                            const formatValue = updated.formatValue
+                                ? updated.formatValue(updated.value)
+                                : `${updated.value}${updated.unit || ""}`;
+                            rendered.output.textContent = formatValue;
+                            rendered.input.dataset.tip = formatValue;
+                        }
+                    });
+                });
+                card.appendChild(button);
+            });
         effectsContainer.appendChild(card);
     });
 }
@@ -568,7 +618,7 @@ function setupEffects() {
         new ReverbEffect(
             audioCtx,
             2.5,
-            3
+            2
         )
     );
 
@@ -1979,6 +2029,7 @@ function renderLoop(frameTimestamp) {
     }
 
     const visualizerRunning = !PLAYERCONFIG.visualizer.paused;
+    if (!visualizerRunning) renderHandler.renderers.waterfall.setActive(false);
     const isEqualizerVisible = eqSlidersContainer.style.display !== "none";
     const needsByteFrequencyData = visualizerRunning && (visualizerMode === "bar" || visualizerMode === "waterfall");
     const needsFloatFrequencyData = isEqualizerVisible || (visualizerRunning && visualizerMode === "retro");
@@ -2012,8 +2063,8 @@ function renderLoop(frameTimestamp) {
                     null,
                     visualizerMF.value,
                     analyserSmoothing,
-                    micSource ? performance.now() / 1000 : videoEl.currentTime,
-                    videoEl.playbackRate
+                    now / 1000,
+                    Boolean(micSource) || !videoEl.paused
                 );
                 break;
 
@@ -2285,7 +2336,7 @@ document.addEventListener("keydown", (e) => {
 //----------------------------------------------------------------------------------------------------------------------
 
 function toggleWindow(el) {
-    el.style.display = el.style.display === "none" ? "block" : "none";
+    el.style.display = el.style.display === "none" ? "flex" : "none";
 }
 
 songListBtn.addEventListener("click", () => toggleWindow(songList));
