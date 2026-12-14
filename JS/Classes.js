@@ -1902,7 +1902,6 @@ class Timeline {
         this.onSeekFinish = onSeekFinish;
         this.value = min;
         this.playbackValue = min;
-        this.seekStartValue = min;
         this.lastPlaybackPercent = null;
         this.lastProgressPercent = null;
         this.dragging = false;
@@ -1910,8 +1909,25 @@ class Timeline {
         this.bindEvents();
     }
 
+    setRange(min, max) {
+        if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+        if (max < min) [min, max] = [max, min];
+        this.min = min;
+        this.max = max;
+        this.playbackValue = this.clamp(this.playbackValue);
+        this.value = this.dragging ? this.clamp(this.value) : this.playbackValue;
+        this.updatePlayback(this.playbackValue);
+        if (!this.dragging) this.updateProgress(this.value);
+    }
+
+    getPercent(value) {
+        const range = this.max - this.min;
+        if (range <= 0) return 0;
+        return (this.clamp(value) - this.min) / range * 100;
+    }
+
     updatePlayback(value) {
-        const percent = ((value - this.min) / (this.max - this.min)) * 100;
+        const percent = this.getPercent(value);
         if (percent !== this.lastPlaybackPercent) {
             this.element.style.setProperty(
                 "--playback",
@@ -1935,19 +1951,27 @@ class Timeline {
     }
 
     clamp(value) {
-        value = Math.max(this.min, Math.min(this.max, value));
-        return Math.round(value / this.step) * this.step;
+        if (!Number.isFinite(value)) return this.min;
+        const step = Number.isFinite(this.step) && this.step > 0 ? this.step : 0.001;
+        const clamped = Math.max(this.min, Math.min(this.max, value));
+        return Math.max(
+            this.min,
+            Math.min(this.max, this.min + Math.round((clamped - this.min) / step) * step),
+        );
     }
 
     getMouseValue(event) {
         const rect = this.element.getBoundingClientRect();
+        if (!rect.width) {
+            return this.min;
+        }
         const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
         const percent = x / rect.width;
         return this.clamp(this.min + percent * (this.max - this.min));
     }
 
     updateProgress(value) {
-        const percent = ((value - this.min) / (this.max - this.min)) * 100;
+        const percent = this.getPercent(value);
         if (percent !== this.lastProgressPercent) {
             this.element.style.setProperty(
                 "--progress",
@@ -1958,49 +1982,37 @@ class Timeline {
     }
 
     updateHover(event) {
-        if (this.isLive) {
-            this.element.style.setProperty("--hover", "100%");
-            if (this.onHover) this.onHover("Live");
-            return;
-        }
         const rect = this.element.getBoundingClientRect();
+        if (!rect.width) return;
         const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
         const percent = x / rect.width;
         this.element.style.setProperty(
             "--hover",
             `${percent * 100}%`
         );
-        if (this.onHover) {
-            this.onHover(this.clamp(
-                this.min + percent * (this.max - this.min)
-            ));
-        }
+        if (!this.onHover) return;
+        const value = this.clamp(this.min + percent * (this.max - this.min));
+        this.onHover(this.isLive && value === this.max ? "Live" : value);
     }
 
     seek(event) {
-        if (this.isLive) return;
+        if (this.max <= this.min) return;
         this.value = this.getMouseValue(event);
         this.updateProgress(this.value);
         this.onSeek?.(this.value);
     }
 
     cancelSeek() {
+        if (!this.dragging) return;
         this.dragging = false;
-        this.value = this.seekStartValue;
+        this.value = this.clamp(this.playbackValue);
         this.updateProgress(this.value);
+        this.onSeekFinish?.(this.value);
     }
 
     setLive(isLive) {
-        this.isLive = isLive;
-        if (isLive) {
-            this.dragging = false;
-            this.value = this.max;
-            this.playbackValue = this.max;
-
-            this.element.style.setProperty("--playback", "100%");
-            this.element.style.setProperty("--progress", "100%");
-            this.element.style.setProperty("--hover", "100%");
-        }
+        this.isLive = Boolean(isLive);
+        this.element.dataset.live = this.isLive ? "true" : "false";
     }
 
     bindEvents() {
@@ -2012,9 +2024,7 @@ class Timeline {
         });
 
         this.element.addEventListener("pointerdown", e => {
-            if (this.isLive) return;
-            if (!e.isPrimary || e.button !== 0) return;
-            this.seekStartValue = this.value;
+            if (this.max <= this.min || !e.isPrimary || e.button !== 0) return;
             this.dragging = true;
             this.element.setPointerCapture(e.pointerId);
             this.seek(e);
@@ -2029,15 +2039,17 @@ class Timeline {
 
         this.element.addEventListener("pointerup", e => {
             if (!this.dragging) return;
+            this.seek(e);
             this.dragging = false;
             this.updatePlayback(this.value);
+            this.updateProgress(this.value);
             if (this.onSeekFinish) {
                 this.onSeekFinish(this.value);
             }
         });
 
         this.element.addEventListener("pointercancel", () => {
-            this.dragging = false;
+            if (this.dragging) this.cancelSeek();
         });
 
         this.element.addEventListener("pointerleave", () => {

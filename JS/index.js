@@ -71,10 +71,7 @@ const showControlsBtn = $id('showControlsBtn');
 const pipButton = $id("pipButton");
 const visualizerOptionsDiv = $id("VisualizerOptions");
 const subVizOptBtn = $id("subVizOptBtn");
-const radioUrl = $id("radioUrl");
-const radioAddUrl = $id("radioAddUrl");
 const radioBtn = $id("radioBtn");
-const radioWin = $id("radioWin");
 const metroTapTempoButton = $id("metroTapTempoButton");
 const metroBpmInput = $id("metroBpmInput");
 const metroFirstBeat = $id("metroFirstBeat");
@@ -333,25 +330,101 @@ const metro = new Metronome(videoEl, {
 const timeline = new Timeline(
     $id("timeline"),
     {
-        min: 0,
-        max: 1,
         step: 0.001,
         onHover(time) {
-            timeline.element.dataset.tip = time === "Live" ? "Live" : formatTime(time * videoEl.duration / PLAYERCONFIG.playback.rate);
+            if (time === "Live") {
+                timeline.element.dataset.tip = "Live";
+                return;
+            }
+            const range = getTimelineMediaRange(videoEl);
+            timeline.element.dataset.tip = range.isLive
+                ? `-${formatTime(Math.max(0, range.max - time))}`
+                : formatTime(time / PLAYERCONFIG.playback.rate);
         },
         onSeek(time) {
-            if (!videoEl.duration) return;
+            if (!Number.isFinite(time)) return;
             isSeeking = true;
-            pendingSeek = time * videoEl.duration;
-
+            pendingSeek = time;
         },
-        onSeekFinish() {
+        onSeekFinish(time) {
             isSeeking = false;
-            if (!videoEl.duration) return;
+            const range = getTimelineMediaRange(videoEl);
+            if (!Number.isFinite(time) || range.max <= range.min) return;
+            const target = Math.max(range.min, Math.min(range.max, time));
+            if (range.isLive && !isSeekableTime(target, range.seekableRanges)) return;
+            pendingSeek = target;
             videoEl.currentTime = pendingSeek;
         }
     }
 );
+
+function getMediaTimeRanges(timeRanges) {
+    const ranges = [];
+    for (let i = 0; timeRanges && i < timeRanges.length; i++) {
+        const start = timeRanges.start(i);
+        const end = timeRanges.end(i);
+        if (Number.isFinite(start) && !Number.isNaN(end) && end >= start) {
+            ranges.push({ start, end });
+        }
+    }
+    return ranges;
+}
+
+let liveTimelineSource = null;
+let liveTimelineAnchor = null;
+
+function getTimelineMediaRange(media, now = performance.now()) {
+    const isInfiniteDuration = media.duration === Infinity;
+    const seekableRanges = getMediaTimeRanges(media.seekable);
+
+    const isLive = isInfiniteDuration ||
+        (seekableRanges.length > 0 && seekableRanges[seekableRanges.length - 1].start > 0);
+    if (isLive) {
+        const source = media.currentSrc || media.src || "";
+        if (source !== liveTimelineSource) {
+            liveTimelineSource = source;
+            liveTimelineAnchor = null;
+        }
+
+        const currentTime = Number.isFinite(media.currentTime) ? media.currentTime : 0;
+        if (!liveTimelineAnchor && currentTime > 0) {
+            liveTimelineAnchor = { mediaTime: currentTime, clockTime: now };
+        }
+
+        if (!liveTimelineAnchor || !seekableRanges.length) {
+            return { min: 0, max: 0, isLive, seekableRanges };
+        }
+
+        const lastSeekableRange = seekableRanges[seekableRanges.length - 1];
+        let expectedLiveTime =
+            liveTimelineAnchor.mediaTime + (now - liveTimelineAnchor.clockTime) / 1000;
+        if (expectedLiveTime > lastSeekableRange.end) {
+            liveTimelineAnchor = { mediaTime: lastSeekableRange.end, clockTime: now };
+            expectedLiveTime = lastSeekableRange.end;
+        }
+
+        const max = Math.max(lastSeekableRange.start, expectedLiveTime);
+        return {
+            min: lastSeekableRange.start,
+            max,
+            isLive,
+            seekableRanges,
+        };
+    }
+
+    liveTimelineSource = null;
+    liveTimelineAnchor = null;
+    const duration = Number.isFinite(media.duration) ? Math.max(0, media.duration) : 0;
+    return { min: 0, max: duration, isLive, seekableRanges };
+}
+
+function isSeekableTime(time, ranges) {
+    if (!Number.isFinite(time)) return false;
+    if (ranges.length === 1 && ranges[0].start === 0 && ranges[0].end === 0) {
+        return false;
+    }
+    return ranges.some(range => time >= range.start && time <= range.end);
+}
 
 const tapTempo = new TapTempo(metroTapTempoButton, videoEl);
 
@@ -665,7 +738,7 @@ async function updateMediaSession({
 }
 
 function getElapsedTime(ignoreSeek) {
-    if (!videoEl || !videoEl.duration) return 0;
+    if (!videoEl || !Number.isFinite(videoEl.currentTime)) return 0;
     return isSeeking && !ignoreSeek ? pendingSeek : videoEl.currentTime;
 }
 
@@ -760,9 +833,7 @@ function getMediaDuration(file) {
 function setPlaybackRate(rate) {
     rate = Number(rate) || 1.0;
     PLAYERCONFIG.playback.rate = rate;
-    if (videoEl) {
-        videoEl.playbackRate = PLAYERCONFIG.playback.rate;
-    }
+    if (videoEl && videoEl.playbackRate !== rate) videoEl.playbackRate = rate;
     return PLAYERCONFIG.playback.rate;
 }
 
@@ -1087,309 +1158,101 @@ function assTimeToSeconds(time) {
     return hours * 3600 + minutes * 60 + seconds;
 }
 
-function stripASSTags(text) {
-    return text
-        .replace(/\{[^{}]*\}/g, "")
-        .replace(/\\N/g, "\n")
-        .replace(/\\n/g, "\n")
-        .replace(/\\h/g, "\u00A0")
-        .replace(/\\~/g, " ")
-        .replace(/\\r[^\\}]*/g, "");
-}
 
-function parseASSTags(text) {
-    const tags = {};
-    const groups = text.match(/\{[^{}]*\}/g) || [];
-    for (const group of groups) {
-        const content = group.slice(1, -1);
-        const commandPattern = /\\(1a|2a|3a|4a|1c|2c|3c|4c|fscx|fscy|frx|fry|frz|xshad|yshad|xbord|ybord|iclip|alpha|move|pos|org|fad|fade|blur|bord|shad|clip|fsp|fs|fn|an|be|kf|ko|k|q|r|b|c|i|s|u|a|fr|t|pbo|p)(?:\(([^()]*(?:\([^()]*\)[^()]*)*)\)|([^\\]*))/gi;
-        let match;
-        while ((match = commandPattern.exec(content))) {
-            const name = match[1].toLowerCase();
-            const args = (match[2] ?? match[3] ?? "").trim();
-            switch (name) {
-                case "r": {
-                    for (const key of [
-                        "fontSize", "fontName", "bold", "italic", "underline", "strike",
-                        "scaleX", "scaleY", "outline", "shadow", "blur", "rotation",
-                        "primaryColour", "secondaryColour", "outlineColour", "shadowColour",
-                        "primaryAlpha", "secondaryAlpha", "outlineAlpha", "shadowAlpha", "alpha",
-                        "alignment", "wrapStyle",
-                    ]) {
-                        delete tags[key];
-                    }
-                    tags.resetStyle = args || true;
-                    break;
-                }
-                case "an":
-                    tags.alignment = Number(args);
-                    break;
-                case "a": {
-                    const legacyAlignment = Number(args);
-                    const alignmentMap = { 1: 1, 2: 2, 3: 3, 5: 7, 6: 8, 7: 9, 9: 4, 10: 5, 11: 6 };
-                    if (alignmentMap[legacyAlignment]) {
-                        tags.alignment = alignmentMap[legacyAlignment];
-                    }
-                    break;
-                }
-                case "q":
-                    tags.wrapStyle = Number(args);
-                    break;
-                case "pos": {
-                    const [x, y] = args.split(",").map(Number);
-                    if (!Number.isNaN(x) && !Number.isNaN(y)) {
-                        tags.pos = { x, y };
-                    }
-                    break;
-                }
-                case "move": {
-                    const v = args.split(",").map(Number);
-                    if (v.length >= 4 && v.slice(0, 4).every(Number.isFinite)) {
-                        tags.move = {
-                            x1: v[0],
-                            y1: v[1],
-                            x2: v[2],
-                            y2: v[3],
-                            t1: Number.isFinite(v[4]) ? v[4] : 0,
-                            t2: Number.isFinite(v[5]) ? v[5] : null,
-                        };
-                    }
-                    break;
-                }
-                case "org": {
-                    const [x, y] = args.split(",").map(Number);
-                    if (!Number.isNaN(x) && !Number.isNaN(y)) {
-                        tags.org = { x, y };
-                    }
-                    break;
-                }
-                case "fad": {
-                    const [a, b] = args.split(",").map(Number);
-                    if (Number.isFinite(a) && Number.isFinite(b)) {
-                        tags.fade = { in: a / 1000, out: b / 1000 };
-                    }
-                    break;
-                }
-                case "fs":
-                    tags.fontSize = Number(args);
-                    break;
-                case "fn":
-                    tags.fontName = args;
-                    break;
-                case "b":
-                    tags.bold = Number(args) !== 0;
-                    break;
-                case "i":
-                    tags.italic = Number(args) !== 0;
-                    break;
-                case "u":
-                    tags.underline = Number(args) !== 0;
-                    break;
-                case "s":
-                    tags.strike = Number(args) !== 0;
-                    break;
-                case "fscx":
-                    tags.scaleX = Number(args) / 100;
-                    break;
-                case "fscy":
-                    tags.scaleY = Number(args) / 100;
-                    break;
-                case "bord":
-                    tags.outline = Number(args);
-                    break;
-                case "shad":
-                    tags.shadow = Number(args);
-                    break;
-                case "blur":
-                case "be":
-                    tags.blur = Number(args);
-                    break;
-                case "frz":
-                case "fr":
-                    tags.rotation = Number(args);
-                    break;
-                case "1c":
-                case "c":
-                    tags.primaryColour = args;
-                    break;
-                case "2c":
-                    tags.secondaryColour = args;
-                    break;
-                case "3c":
-                    tags.outlineColour = args;
-                    break;
-                case "4c":
-                    tags.shadowColour = args;
-                    break;
-                case "alpha":
-                    tags.alpha = args;
-                    break;
-                case "1a":
-                case "2a":
-                case "3a":
-                case "4a":
-                    tags[`${name[0] === "1" ? "primary" : name[0] === "2" ? "secondary" : name[0] === "3" ? "outline" : "shadow"}Alpha`] = args;
-                    break;
-                case "t": {
-                    const values = args.split(",");
-                    if (values.length >= 2) {
-                        tags.transform = {
-                            parameters: values.length > 3 ? values.slice(0, 3) : [],
-                            commands: values.slice(values.length > 3 ? 3 : 2).join(","),
-                        };
-                    }
-                    break;
-                }
-                case "k":
-                case "K":
-                case "kf":
-                case "ko": {
-                    const value = Number(args);
-
-                    if (!Number.isNaN(value)) {
-                        tags.karaoke ??= [];
-                        tags.karaoke.push({
-                            duration: value / 100,
-                            type: name,
-                        });
-                    }
-
-                    break;
-                }
-            }
-        }
-    }
-    return tags;
-}
-
-function parseASS(text) {
+function parseASSText(text) {
     const lines = text.replace(/\r/g, "").split("\n");
-    const assOptions = {
-        scriptInfo: {},
-        projectGarbage: {},
-        styles: {
-            format: [],
-            styles: [],
-            stylesByName: {},
-            legacy: false,
-        }
-    };
 
-    const subs = [];
     let section = "";
     let eventFormat = [];
+    const subs = [];
 
     for (const rawLine of lines) {
         const line = rawLine.trim();
-        if (!line || line.startsWith(";"))
-            continue;
+
+        if (!line || line.startsWith(";")) continue;
+
         if (line.startsWith("[") && line.endsWith("]")) {
             section = line.slice(1, -1);
             continue;
         }
-        switch (section) {
-            case "Script Info": {
-                const idx = line.indexOf(":");
-                if (idx !== -1) {
-                    const key = line.slice(0, idx).trim();
-                    const value = line.slice(idx + 1).trim();
 
-                    assOptions.scriptInfo[key] = value;
-                }
-                break;
+        if (section !== "Events") continue;
+
+        if (line.startsWith("Format:")) {
+            eventFormat = line
+                .slice(7)
+                .split(",")
+                .map((v) => v.trim());
+            continue;
+        }
+
+        if (!line.startsWith("Dialogue:") || !eventFormat.length) continue;
+
+        const parts = [];
+        let rest = line.slice(9);
+
+        for (let i = 0; i < eventFormat.length - 1; i++) {
+            const comma = rest.indexOf(",");
+            if (comma === -1) break;
+            parts.push(rest.slice(0, comma));
+            rest = rest.slice(comma + 1);
+        }
+
+        parts.push(rest);
+
+        const entry = {};
+
+        eventFormat.forEach((key, i) => {
+            entry[key] = (parts[i] ?? "").trim();
+        });
+
+        const start = assTimeToSeconds(entry.Start);
+        const end = assTimeToSeconds(entry.End);
+        const subtitleText = (entry.Text ?? "")
+            .replace(/\{[^{}]*\}/g, "")
+            .replace(/\\N/gi, "\n")
+            .replace(/\\h/gi, "\u00A0")
+            .replace(/\\~/g, " ")
+            .trim();
+
+        if (
+            !subtitleText ||
+            !Number.isFinite(start) ||
+            !Number.isFinite(end) ||
+            end <= start
+        )
+            continue;
+        subs.push({ start, end, text: subtitleText });
+    }
+
+    const uniqueSubs = [];
+    const seen = new Set();
+
+    for (const sub of subs) {
+        const key = `${sub.start}|${sub.end}|${sub.text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        uniqueSubs.push(sub);
+    }
+
+    uniqueSubs.sort((a, b) => a.start - b.start || a.end - b.end);
+    const combined = [];
+
+    for (const sub of uniqueSubs) {
+        const current = combined[combined.length - 1];
+
+        if (current && sub.start < current.end) {
+            current.end = Math.max(current.end, sub.end);
+            const existingTexts = current.text.split(" \\ ");
+            if (!existingTexts.includes(sub.text)) {
+                current.text += "// <br> //" + sub.text;
             }
-            case "Aegisub Project Garbage": {
-                const idx = line.indexOf(":");
-                if (idx !== -1) {
-                    const key = line.slice(0, idx).trim();
-                    const value = line.slice(idx + 1).trim();
-                    assOptions.projectGarbage[key] = value;
-                }
-                break;
-            }
-            case "V4 Styles":
-            case "V4+ Styles": {
-                assOptions.styles.legacy = section === "V4 Styles";
-                if (line.startsWith("Format:")) {
-                    assOptions.styles.format =
-                        line.slice(7)
-                            .split(",")
-                            .map(v => v.trim());
-                }
-                else if (line.startsWith("Style:")) {
-                    const values = line.slice(6)
-                        .split(",")
-                        .map(v => v.trim());
-                    const style = {};
-                    assOptions.styles.format.forEach((key, i) => {
-                        style[key] = values[i] ?? "";
-                    });
-                    assOptions.styles.styles.push(style);
-                    if (style.Name) {
-                        assOptions.styles.stylesByName[style.Name] = style;
-                    }
-                }
-                break;
-            }
-            case "Events": {
-                if (line.startsWith("Format:")) {
-                    eventFormat =
-                        line.slice(7)
-                            .split(",")
-                            .map(v => v.trim());
-
-                }
-                else if (
-                    line.startsWith("Dialogue:") ||
-                    line.startsWith("Comment:")
-                ) {
-                    const type = line.startsWith("Dialogue:") ? "Dialogue" : "Comment";
-                    const data = line.slice(type.length + 1);
-                    const parts = [];
-                    let rest = data;
-                    for (
-                        let i = 0;
-                        i < eventFormat.length - 1;
-                        i++
-                    ) {
-                        const comma = rest.indexOf(",");
-                        if (comma === -1) {
-                            parts.push(rest);
-                            rest = "";
-                        }
-                        else {
-                            parts.push(rest.slice(0, comma));
-                            rest = rest.slice(comma + 1);
-                        }
-                    }
-
-                    parts.push(rest);
-
-                    const obj = {
-                        Type: type
-                    };
-
-                    eventFormat.forEach((key, i) => {
-                        obj[key] = (parts[i] ?? "").trim();
-                    });
-
-                    obj.start = assTimeToSeconds(obj.Start);
-                    obj.end = assTimeToSeconds(obj.End);
-
-                    if (obj.Layer !== undefined) {
-                        obj.Layer = Number(obj.Layer);
-                    }
-                    obj.style = assOptions.styles.stylesByName[obj.Style] ?? null;
-                    obj.rawText = obj.Text;
-                    obj.tags = parseASSTags(obj.Text);
-                    obj.text = stripASSTags(obj.Text);
-                    subs.push(obj);
-                }
-                break;
-            }
+        } else {
+            combined.push({ ...sub });
         }
     }
-    return { assOptions, subs };
+
+    return combined;
 }
 
 async function loadSubtitles(files) {
@@ -1420,11 +1283,8 @@ async function loadSubtitles(files) {
             lowerName.endsWith(".ssa") ||
             trimmed.startsWith("[Script Info]")
         ) {
-            const parsed = parseASS(text);
-            subs = parsed.subs;
-            assOptions = parsed.assOptions;
             assContent = text;
-
+            subs = parseASSText(text);
         } else {
             subs = parseSRT(text);
         }
@@ -1617,8 +1477,22 @@ function shuffleSongs() {
 function playFrom(offset) {
     audioCtx.resume();
 
-    videoEl.currentTime = offset;
-    videoEl.playbackRate = PLAYERCONFIG.playback.rate;
+    const range = getTimelineMediaRange(videoEl);
+    let seekTarget = offset;
+    if (range.isLive) {
+        if (offset === 0) {
+            seekTarget = null;
+        } else {
+            const target = Math.max(range.min, Math.min(range.max, offset));
+            seekTarget = isSeekableTime(target, range.seekableRanges) ? target : null;
+        }
+    }
+    if (Number.isFinite(seekTarget)) {
+        videoEl.currentTime = seekTarget;
+    }
+    if (videoEl.playbackRate !== PLAYERCONFIG.playback.rate) {
+        videoEl.playbackRate = PLAYERCONFIG.playback.rate;
+    }
 
     videoEl.play().catch(err => {
         console.warn("Video play failed:", err);
@@ -1697,7 +1571,6 @@ function loadFile(file) {
         if (settled || loadToken !== currentLoadToken) return;
         settled = true;
         //clearTimeout(loadTimeout);
-        videoEl.currentTime = 0;
         $$('.songItem').forEach(el => {
             el.classList.remove('active', 'loading');
         });
@@ -1710,6 +1583,11 @@ function loadFile(file) {
         chooseAudioLabel.textContent = file.name;
         document.title = `${file.name} - ${pageOriginalTitle}`;
         playFrom(0);
+
+        $(`[data-file-name="${file._fingerprint}"]`).scrollIntoView({
+            behavior: "smooth",
+            block: "nearest"
+        });
 
         weightManager.markPlayed(file);
 
@@ -1755,6 +1633,15 @@ function loadRandom() {
 }
 
 function jumpAt(time = 5) {
+    const range = getTimelineMediaRange(videoEl);
+    if (range.isLive) {
+        if (range.max <= range.min) return;
+        const target = Math.max(range.min, Math.min(range.max, videoEl.currentTime + time));
+        if (!isSeekableTime(target, range.seekableRanges)) return;
+        videoEl.currentTime = target;
+        return;
+    }
+
     if (!videoEl.duration) return;
     let t = videoEl.currentTime + time;
     if (t < 0) t = 0;
@@ -1918,13 +1805,11 @@ function removeFile(file) {
 
 // Main loop
 function commonLoop() {
-    if (!audioCtx || !videoEl.duration) return;
-    const elapsed = getElapsedTime(true);
-    if (!videoEl.paused && videoEl.duration) {
-        timeline.setValue(Math.min(1, elapsed / videoEl.duration));
-        timeline.setLive(videoEl.duration === Infinity);
-    }
-
+    if (!videoEl) return;
+    const range = getTimelineMediaRange(videoEl);
+    timeline.setRange(range.min, range.max);
+    timeline.setLive(range.isLive);
+    timeline.setValue(getElapsedTime(true));
 }
 
 function handlePlaybackEnded() {
@@ -2163,22 +2048,6 @@ audioFileInput.addEventListener('change', e => {
     addFiles(e.target.files);
 });
 
-radioAddUrl.addEventListener("click", async e => {
-    const url = radioUrl.value.trim();
-    if (!url) return;
-    const valid = await isMediaStream(url);
-    if (!valid) {
-        console.warn("Not a recognised media stream:", url);
-        dialog.alert("That URL doesn't appear to be a radio/audio/video stream.", radioAddUrl);
-        return;
-    }
-    await addRadioUrl(url);
-});
-
-radioUrl.addEventListener("click", () => {
-    radioUrl.select();
-});
-
 subtitleFileInput.addEventListener('change', async (e) => {
     const subs = await loadSubtitles(e.target.files);
     console.log("Subtitles loaded:", subs);
@@ -2214,14 +2083,14 @@ dropdownVizType.addEventListener('change', () => {
 });
 
 visualizerMF.addEventListener('input', () => {
-    visualizerMF.dataset.tip = `Visualizer max frequency: ${visualizerMF.value} Hz`;
+    visualizerMF.dataset.tip = `Max frequency: ${visualizerMF.value} Hz`;
     //renderHandler.renderers.waterfall.clearHistory();
 });
 
 visualizerQL.addEventListener('input', () => {
     const v = +visualizerQL.value;
     const newSize = 1024 * (2 ** (v - 1));
-    visualizerQL.dataset.tip = `Visualizer quality: ${newSize} fftSize`;
+    visualizerQL.dataset.tip = `Audio Samples: ${newSize} fftSize`;
 
     clearTimeout(fftChangeTimeout);
     fftChangeTimeout = setTimeout(() => {
@@ -2237,7 +2106,7 @@ visualizerQL.addEventListener('input', () => {
 
 visualizerSL.addEventListener('input', () => {
     analyserSmoothing = visualizerSL.value;
-    visualizerSL.dataset.tip = `Visualizer smoothing: ${analyserSmoothing * 100}%`;
+    visualizerSL.dataset.tip = `Smoothing: ${analyserSmoothing * 100}%`;
     if (analyser) {
         analyserL.smoothingTimeConstant = analyserSmoothing;
         analyserR.smoothingTimeConstant = analyserSmoothing;
@@ -2346,7 +2215,24 @@ subBtn.addEventListener("click", () => toggleWindow(subtitlesDiv));
 subOptionsBtn.addEventListener("click", () => toggleWindow(subtitlesOptionsDiv));
 otherEffectsBtn.addEventListener("click", () => toggleWindow(otherEffectsDiv));
 subVizOptBtn.addEventListener("click", () => toggleWindow(visualizerOptionsDiv));
-radioBtn.addEventListener("click", () => toggleWindow(radioWin));
+radioBtn.addEventListener("click", async () => {
+    const url = await dialog.prompt(
+        "ラジオ局のURLを追加",
+        radioBtn.dataset.lastStationUrl || "",
+        radioBtn,
+        { primaryBtnText: "追加" }
+    );
+    if (!url) return;
+    const valid = await isMediaStream(url);
+    if (!valid) {
+        console.warn("Not a recognised media stream:", url);
+        dialog.alert("That URL doesn't appear to be a radio/audio/video stream.", radioBtn);
+        return;
+    }
+    radioBtn.dataset.lastStationUrl = url;
+    await addRadioUrl(url);
+    //toggleWindow(radioWin)
+});
 metroBtn.addEventListener("click", () => toggleWindow(metronomeWin));
 showMenuBtn.addEventListener("click", () => toggleWindow(menuWin));
 
@@ -2771,6 +2657,14 @@ videoEl.addEventListener("pause", () => {
     if ("mediaSession" in navigator) navigator.mediaSession.playbackState = "paused";
     updatePlayButton();
 });
+
+function refreshLiveTimelineOnReturn() {
+    if (document.hidden) return;
+    commonLoop();
+}
+
+document.addEventListener("visibilitychange", refreshLiveTimelineOnReturn);
+window.addEventListener("focus", refreshLiveTimelineOnReturn);
 
 videoEl.addEventListener("ended", () => {
     handlePlaybackEnded();

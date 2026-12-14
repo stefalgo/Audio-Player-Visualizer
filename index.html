@@ -103,16 +103,16 @@
                 <summary>Analyzer settings</summary>
                 <fieldset>
                     <div class="visualizer-slider-setting">
-                        <label for="visualizerMF">Visualizer max frequency</label>
-                        <input type="range" data-tip="Visualizer max frequency: x Hz" id="visualizerMF" class="slider" min="1000" max="24000" value="16000" step="100">
+                        <label for="visualizerMF">Max frequency</label>
+                        <input type="range" data-tip="Max frequency: x Hz" id="visualizerMF" class="slider" min="1000" max="24000" value="16000" step="100">
                     </div>
                     <div class="visualizer-slider-setting">
-                        <label for="visualizerQL">Visualizer quality</label>
-                        <input type="range" data-tip="Visualizer quality: x fftSize" id="visualizerQL" class="slider" min="1" max="4" value="2" step="1">
+                        <label for="visualizerQL">Audio samples</label>
+                        <input type="range" data-tip="Audio Samples: x fftSize" id="visualizerQL" class="slider" min="1" max="4" value="2" step="1">
                     </div>
                     <div class="visualizer-slider-setting">
-                        <label for="visualizerSL">Visualizer smoothing</label>
-                        <input type="range" data-tip="Visualizer smoothing: x%" id="visualizerSL" class="slider" min="0" max="0.9" value="0.8" step="0.1">
+                        <label for="visualizerSL">Smoothing</label>
+                        <input type="range" data-tip="Smoothing: x%" id="visualizerSL" class="slider" min="0" max="0.9" value="0.8" step="0.1">
                     </div>
                 </fieldset>
             </details>
@@ -393,14 +393,6 @@
                     </label>
                 </div>
             </div>
-        </div>
-    </div>
-
-    <div id="radioWin" class="movable-window" data-controls="1" style="display: none;">
-        <div class="window-topbar">ラジオ</div>
-        <div class="window-content">
-            <input id="radioUrl" class="button" type="url" placeholder="Radio Stream URL" style="margin: 3px;">
-            <button id="radioAddUrl" class="button" style="margin-top: 3px; margin-right: 3px;">Add</button>
         </div>
     </div>
 

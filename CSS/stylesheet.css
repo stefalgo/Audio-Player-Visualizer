@@ -498,6 +498,18 @@ input[type="range"]::-moz-range-track {
     border-radius: 999px;
 }
 
+.timeline[data-live="true"]::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 2px;
+    height: 12px;
+    transform: translateY(-50%);
+    border-radius: 999px;
+    background: #ff5555;
+}
+
 .timeline-buffer,
 .timeline-progress,
 .timeline-current {
@@ -1245,6 +1257,8 @@ input[type="file"]+label {
     padding: var(--spacing-md) var(--spacing-lg);
     margin-bottom: 8px;
     position: relative;
+    
+    scroll-margin-block: 10px;
 
     background: var(--bg-card);
     border: var(--border-card);
